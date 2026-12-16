@@ -234,19 +234,48 @@ def load_or_init_stock(rekom_df: pd.DataFrame) -> pd.DataFrame:
 
 
 def classify_stock_status(stok: int, safety: int, target: int) -> str:
-    """Return stock alert badge based on current stock vs safety stock and weekly target."""
+    """Return stock alert label based on current stock vs safety stock and weekly target."""
     if stok <= safety:
-        return "🔴 Kritis (Segera Order)"
+        return "Kritis (Segera Order)"
     if stok < target:
-        return "🟡 Perlu Restock"
-    return "🟢 Aman"
+        return "Perlu Restock"
+    return "Aman"
+
+
+def render_status_badge_html(status: str) -> str:
+    """Return rounded pill badge HTML matching KPI pill style."""
+    styles = {
+        "Kritis (Segera Order)": ("#fde8e8", "#b91c1c"),
+        "Perlu Restock": ("#fef3c7", "#b45309"),
+        "Aman": ("#dcfce7", "#15803d"),
+    }
+    bg, fg = styles.get(status, ("#f3f4f6", "#374151"))
+    return (
+        f'<span style="display:inline-block;padding:2px 10px;border-radius:999px;'
+        f'background-color:{bg};color:{fg};font-size:0.8rem;font-weight:600;white-space:nowrap;">'
+        f"{status}</span>"
+    )
+
+
+def render_kpi_with_pill(label: str, value: str, pill_text: str, bg: str, fg: str) -> None:
+    """Render a metric-like KPI card with a custom colored pill badge."""
+    st.markdown(
+        f"""
+        <div style="padding-top:2px;">
+            <div style="font-size:0.875rem;color:#31333F;margin-bottom:2px;">{label}</div>
+            <div style="font-size:2.25rem;font-weight:400;line-height:1.2;color:#31333F;margin-bottom:6px;">{value}</div>
+            <span style="display:inline-block;padding:2px 10px;border-radius:999px;background-color:{bg};color:{fg};font-size:0.8rem;font-weight:600;">{pill_text}</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 
 
 def render_demand_tab(sales_df: pd.DataFrame, forecast_df: pd.DataFrame, rekom_df: pd.DataFrame) -> None:
     """Render Tab 1: Demand Pelanggan (Historis, Forecast 7 Hari, & Pola Permintaan)."""
-    st.subheader("📈 Pemantauan & Peramalan Demand Pelanggan")
+    st.subheader("Pemantauan & Forecast Demand Pelanggan")
     st.caption(
-        "Mendukung proses **SCOR - Plan** untuk menggantikan perkiraan manual dengan peramalan berbasis data historis."
+        "Mendukung proses **SCOR - Plan** untuk menggantikan perkiraan manual dengan forecast berbasis data historis."
     )
 
     col_f1, col_f2 = st.columns([2, 1])
@@ -335,85 +364,104 @@ def render_demand_tab(sales_df: pd.DataFrame, forecast_df: pd.DataFrame, rekom_d
     )
     st.altair_chart(line_chart, use_container_width=True)
 
-    # Pola Permintaan Pelanggan (Weekend vs Weekday & Payday vs Non-Payday)
-    st.markdown("#### 🔍 Pola Permintaan Pelanggan")
-    c_left, c_right = st.columns(2)
+    # Pola Permintaan Pelanggan (Pola Mingguan Senin-Minggu & Dampak Weekend/Payday)
+    st.markdown("#### Pola Permintaan Pelanggan")
+    c_left, c_right = st.columns([2, 1])
 
     with c_left:
-        weekend_agg = (
-            sales_filtered.groupby(["Tanggal", "Is_Weekend"], as_index=False)["Qty_Terjual"]
+        sales_dow = sales_filtered.copy()
+        sales_dow["DayOfWeek"] = sales_dow["Tanggal"].dt.dayofweek
+        daily_by_dow = (
+            sales_dow.groupby(["Tanggal", "DayOfWeek"], as_index=False)["Qty_Terjual"]
             .sum()
-            .groupby("Is_Weekend", as_index=False)["Qty_Terjual"]
+            .groupby("DayOfWeek", as_index=False)["Qty_Terjual"]
             .mean()
         )
-        weekend_agg["Kategori"] = weekend_agg["Is_Weekend"].map(
-            {0: "Hari Kerja (Senin–Jumat)", 1: "Akhir Pekan (Sabtu–Minggu)"}
-        )
-        bar_wknd = (
-            alt.Chart(weekend_agg)
-            .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
+        daily_by_dow["Hari"] = daily_by_dow["DayOfWeek"].map(HARI_INDONESIA)
+        hari_order = ["Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu", "Minggu"]
+
+        pola_line = (
+            alt.Chart(daily_by_dow)
+            .mark_area(
+                line={"color": "#1f77b4", "strokeWidth": 2.5},
+                point={"color": "#1f77b4", "size": 60},
+                color=alt.Gradient(
+                    gradient="linear",
+                    stops=[
+                        alt.GradientStop(color="rgba(31, 119, 180, 0.35)", offset=0),
+                        alt.GradientStop(color="rgba(31, 119, 180, 0.02)", offset=1),
+                    ],
+                    x1=1, x2=1, y1=1, y2=0,
+                ),
+            )
             .encode(
-                x=alt.X("Kategori:N", title=""),
+                x=alt.X("Hari:N", sort=hari_order, title="Hari"),
                 y=alt.Y("Qty_Terjual:Q", title="Rata-rata Unit/Hari"),
-                color=alt.Color("Kategori:N", legend=None),
                 tooltip=[
-                    alt.Tooltip("Kategori:N", title="Hari"),
+                    alt.Tooltip("Hari:N", title="Hari"),
                     alt.Tooltip("Qty_Terjual:Q", title="Rata-rata/Hari", format=".2f"),
                 ],
             )
-            .properties(title="Weekday vs Weekend (Data Historis)", height=250)
+            .properties(title="Pola Rata-rata Permintaan per Hari (Senin–Minggu)", height=260)
         )
-        st.altair_chart(bar_wknd, use_container_width=True)
+        st.altair_chart(pola_line, use_container_width=True)
 
     with c_right:
-        payday_agg = (
-            forecast_filtered.groupby(["Tanggal", "Is_Payday"], as_index=False)["Prediksi_Harian_Desimal"]
+        wknd_means = (
+            sales_filtered.groupby(["Tanggal", "Is_Weekend"], as_index=False)["Qty_Terjual"]
             .sum()
-            .groupby("Is_Payday", as_index=False)["Prediksi_Harian_Desimal"]
+            .groupby("Is_Weekend")["Qty_Terjual"]
             .mean()
         )
-        payday_agg["Kategori"] = payday_agg["Is_Payday"].map(
-            {0: "Non-Payday", 1: "Payday (Tgl 1–5 / 25–30)"}
-        )
-        bar_pay = (
-            alt.Chart(payday_agg)
-            .mark_bar(cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
-            .encode(
-                x=alt.X("Kategori:N", title=""),
-                y=alt.Y("Prediksi_Harian_Desimal:Q", title="Rata-rata Prediksi/Hari"),
-                color=alt.Color("Kategori:N", legend=None),
-                tooltip=[
-                    alt.Tooltip("Kategori:N", title="Periode"),
-                    alt.Tooltip("Prediksi_Harian_Desimal:Q", title="Rata-rata/Hari", format=".2f"),
-                ],
-            )
-            .properties(title="Payday vs Non-Payday (Forecast 7 Hari)", height=250)
-        )
-        st.altair_chart(bar_pay, use_container_width=True)
+        weekday_avg = float(wknd_means.get(0, 0.0))
+        weekend_avg = float(wknd_means.get(1, 0.0))
+        wknd_diff = ((weekend_avg - weekday_avg) / weekday_avg * 100) if weekday_avg > 0 else 0.0
 
-    # Tabel Rincian Forecast 7 Hari
-    with st.expander("📋 Lihat Tabel Rincian Forecast 7 Hari ke Depan"):
-        tampil_fc = forecast_filtered.copy()
-        tampil_fc["Tanggal"] = tampil_fc["Tanggal"].dt.strftime("%Y-%m-%d")
-        tampil_fc["Hari"] = tampil_fc["DayOfWeek"].map(HARI_INDONESIA)
-        st.dataframe(
-            tampil_fc[
-                [
-                    "Tanggal",
-                    "Hari",
-                    "Nama_Produk",
-                    "Prediksi_Harian_Desimal",
-                    "Rekomendasi_Stok_Harian",
-                    "Is_Weekend",
-                    "Is_Payday",
-                ]
-            ],
-            use_container_width=True,
-            hide_index=True,
+        pay_means = (
+            forecast_filtered.groupby(["Tanggal", "Is_Payday"], as_index=False)["Prediksi_Harian_Desimal"]
+            .sum()
+            .groupby("Is_Payday")["Prediksi_Harian_Desimal"]
+            .mean()
         )
+        nonpay_avg = float(pay_means.get(0, 0.0))
+        payday_avg = float(pay_means.get(1, 0.0))
+        pay_diff = ((payday_avg - nonpay_avg) / nonpay_avg * 100) if nonpay_avg > 0 else 0.0
+
+        st.markdown("**Ringkasan Efek Hari Khusus**")
+        st.metric(
+            "Rata-rata Weekend vs Weekday",
+            f"{weekend_avg:.1f} vs {weekday_avg:.1f} unit",
+            delta=f"{wknd_diff:+.1f}% saat Weekend",
+        )
+        st.metric(
+            "Forecast Payday vs Non-Payday",
+            f"{payday_avg:.1f} vs {nonpay_avg:.1f} unit",
+            delta=f"{pay_diff:+.1f}% saat Payday",
+        )
+
+    # Tabel Rincian Forecast 7 Hari (ditampilkan langsung)
+    st.markdown("#### Rincian Forecast 7 Hari ke Depan")
+    tampil_fc = forecast_filtered.copy()
+    tampil_fc["Tanggal"] = tampil_fc["Tanggal"].dt.strftime("%Y-%m-%d")
+    tampil_fc["Hari"] = tampil_fc["DayOfWeek"].map(HARI_INDONESIA)
+    st.dataframe(
+        tampil_fc[
+            [
+                "Tanggal",
+                "Hari",
+                "Nama_Produk",
+                "Prediksi_Harian_Desimal",
+                "Rekomendasi_Stok_Harian",
+                "Is_Weekend",
+                "Is_Payday",
+            ]
+        ],
+        use_container_width=True,
+        hide_index=True,
+    )
 
     # Form Input Transaksi Baru
-    with st.expander("➕ Catat Penjualan Harian Baru"):
+    with st.expander("Catat Penjualan Harian Baru"):
         produk_harga = (
             sales_df[["Nama_Produk", "Harga_Satuan"]]
             .drop_duplicates()
@@ -444,14 +492,14 @@ def render_demand_tab(sales_df: pd.DataFrame, forecast_df: pd.DataFrame, rekom_d
                 updated_sales.to_csv(DATA_PENJUALAN_PATH, index=False)
                 st.cache_data.clear()
                 st.success(
-                    f"Transaksi {prod_baru} ({qty_baru} unit) tersimpan! Klik 'Hitung Ulang Forecast' di sidebar untuk memperbarui prediksi."
+                    f"Transaksi {prod_baru} ({qty_baru} unit) tersimpan! Klik 'Hitung Ulang Forecast (ML)' di bagian bawah halaman untuk memperbarui prediksi."
                 )
                 st.rerun()
 
 
 def render_stock_tab(rekom_df: pd.DataFrame) -> None:
     """Render Tab 2: Manajemen Stok & Rekomendasi Belanja."""
-    st.subheader("📦 Manajemen Stok & Rekomendasi Belanja Pemasok")
+    st.subheader("Manajemen Stok & Rekomendasi Belanja Pemasok")
     st.caption(
         "Mendukung proses **SCOR - Source & Make**: kartu stok digital + perhitungan otomatis kebutuhan belanja dengan *Safety Stock* 20%."
     )
@@ -478,79 +526,96 @@ def render_stock_tab(rekom_df: pd.DataFrame) -> None:
     total_modal = float(merged["Modal_Belanja_Aktual"].sum())
 
     s1, s2, s3, s4 = st.columns(4)
-    s1.metric("🔴 Status Kritis", f"{jml_kritis} produk")
-    s2.metric("🟡 Perlu Restock", f"{jml_restock} produk")
+    with s1:
+        render_kpi_with_pill("Status Kritis", f"{jml_kritis} produk", "Segera Order", "#fde8e8", "#b91c1c")
+    with s2:
+        render_kpi_with_pill("Perlu Restock", f"{jml_restock} produk", "Perlu Pesan", "#fef3c7", "#b45309")
     s3.metric("Total Saran Beli", f"{total_beli:,} unit")
     s4.metric("Estimasi Modal Belanja", format_rupiah(total_modal))
 
-    st.markdown("#### ✏️ Input Stok Fisik Saat Ini & Pemasok")
-    st.info(
-        "Ubah kolom **Stok_Saat_Ini** atau **Pemasok** sesuai kondisi gudang/rumah saat ini, lalu klik **Simpan Perubahan Stok**."
+    st.markdown("#### Status Stok & Rekomendasi Belanja")
+
+    sorted_merged = merged.sort_values(
+        ["Saran_Beli", "Total_Prediksi_7Hari"], ascending=[False, False]
+    ).reset_index(drop=True)
+
+    rows_html = []
+    for _, r in sorted_merged.iterrows():
+        badge = render_status_badge_html(str(r["Status"]))
+        rows_html.append(
+            "<tr>"
+            f"<td>{r['Nama_Produk']}</td>"
+            f"<td style='text-align:right;'>{int(r['Stok_Saat_Ini'])}</td>"
+            f"<td>{r['Pemasok']}</td>"
+            f"<td style='text-align:right;'>{int(r['Total_Prediksi_7Hari'])}</td>"
+            f"<td style='text-align:right;'>{int(r['Safety_Stock'])}</td>"
+            f"<td style='text-align:right;'>{int(r['Target_Belanja_Stok'])}</td>"
+            f"<td style='text-align:right;'>{int(r['Saran_Beli'])}</td>"
+            f"<td style='text-align:right;'>{format_rupiah(r['Modal_Belanja_Aktual'])}</td>"
+            f"<td>{badge}</td>"
+            "</tr>"
+        )
+
+    table_html = (
+        "<div style='overflow-x:auto;border:1px solid #e6e9ef;border-radius:8px;'>"
+        "<table style='width:100%;border-collapse:collapse;font-size:0.875rem;color:#31333F;'>"
+        "<thead><tr style='background-color:#f8f9fb;color:#6b7280;text-align:left;border-bottom:1px solid #e6e9ef;'>"
+        "<th style='padding:8px 12px;font-weight:500;'>Produk</th>"
+        "<th style='padding:8px 12px;font-weight:500;text-align:right;'>Stok Saat Ini</th>"
+        "<th style='padding:8px 12px;font-weight:500;'>Pemasok</th>"
+        "<th style='padding:8px 12px;font-weight:500;text-align:right;'>Prediksi 7 Hari</th>"
+        "<th style='padding:8px 12px;font-weight:500;text-align:right;'>Safety Stock</th>"
+        "<th style='padding:8px 12px;font-weight:500;text-align:right;'>Target Stok</th>"
+        "<th style='padding:8px 12px;font-weight:500;text-align:right;'>Saran Beli</th>"
+        "<th style='padding:8px 12px;font-weight:500;text-align:right;'>Estimasi Modal</th>"
+        "<th style='padding:8px 12px;font-weight:500;'>Status</th>"
+        "</tr></thead>"
+        "<tbody>"
+        + "".join(rows_html)
+        .replace("<td>", "<td style='padding:7px 12px;border-bottom:1px solid #f0f2f6;'>")
+        .replace(
+            "<td style='text-align:right;'>",
+            "<td style='padding:7px 12px;border-bottom:1px solid #f0f2f6;text-align:right;'>",
+        )
+        + "</tbody></table></div>"
+    )
+    st.markdown(table_html, unsafe_allow_html=True)
+    st.write("")
+
+    daftar_belanja = sorted_merged[sorted_merged["Saran_Beli"] > 0][
+        ["Nama_Produk", "Pemasok", "Stok_Saat_Ini", "Target_Belanja_Stok", "Saran_Beli", "Modal_Belanja_Aktual", "Status"]
+    ]
+    st.download_button(
+        "Download Daftar Belanja (CSV)",
+        data=daftar_belanja.to_csv(index=False).encode("utf-8"),
+        file_name="daftar_belanja_mingguan.csv",
+        mime="text/csv",
     )
 
-    editor_df = merged[
-        [
-            "Nama_Produk",
-            "Stok_Saat_Ini",
-            "Pemasok",
-            "Total_Prediksi_7Hari",
-            "Safety_Stock",
-            "Target_Belanja_Stok",
-            "Saran_Beli",
-            "Modal_Belanja_Aktual",
-            "Status",
-        ]
-    ].sort_values(["Saran_Beli", "Total_Prediksi_7Hari"], ascending=[False, False])
-
-    edited = st.data_editor(
-        editor_df,
-        use_container_width=True,
-        hide_index=True,
-        disabled=[
-            "Nama_Produk",
-            "Total_Prediksi_7Hari",
-            "Safety_Stock",
-            "Target_Belanja_Stok",
-            "Saran_Beli",
-            "Modal_Belanja_Aktual",
-            "Status",
-        ],
-        column_config={
-            "Nama_Produk": st.column_config.TextColumn("Produk"),
-            "Stok_Saat_Ini": st.column_config.NumberColumn("Stok Saat Ini", min_value=0, step=1),
-            "Pemasok": st.column_config.SelectboxColumn("Pemasok", options=SUPPLIER_OPTIONS),
-            "Total_Prediksi_7Hari": st.column_config.NumberColumn("Prediksi 7 Hari"),
-            "Safety_Stock": st.column_config.NumberColumn("Safety Stock (20%)"),
-            "Target_Belanja_Stok": st.column_config.NumberColumn("Target Stok"),
-            "Saran_Beli": st.column_config.NumberColumn("Saran Beli (Unit)"),
-            "Modal_Belanja_Aktual": st.column_config.NumberColumn("Estimasi Modal (Rp)", format="Rp %d"),
-            "Status": st.column_config.TextColumn("Status Stok"),
-        },
-        key="stock_editor",
-    )
-
-    col_btn1, col_btn2 = st.columns([1, 3])
-    with col_btn1:
-        if st.button("💾 Simpan Perubahan Stok", type="primary"):
-            to_save = edited[["Nama_Produk", "Stok_Saat_Ini", "Pemasok"]].copy()
-            to_save.to_csv(STOK_AKTUAL_PATH, index=False)
+    with st.expander("Update Stok Fisik Saat Ini & Pemasok"):
+        edit_input = sorted_merged[["Nama_Produk", "Stok_Saat_Ini", "Pemasok"]].copy()
+        edited = st.data_editor(
+            edit_input,
+            use_container_width=True,
+            hide_index=True,
+            disabled=["Nama_Produk"],
+            column_config={
+                "Nama_Produk": st.column_config.TextColumn("Produk"),
+                "Stok_Saat_Ini": st.column_config.NumberColumn("Stok Saat Ini", min_value=0, step=1),
+                "Pemasok": st.column_config.SelectboxColumn("Pemasok", options=SUPPLIER_OPTIONS),
+            },
+            key="stock_editor",
+        )
+        if st.button("Simpan Perubahan Stok", type="primary"):
+            edited[["Nama_Produk", "Stok_Saat_Ini", "Pemasok"]].to_csv(STOK_AKTUAL_PATH, index=False)
             st.success("Stok aktual berhasil disimpan!")
             st.rerun()
 
-    with col_btn2:
-        daftar_belanja = edited[edited["Saran_Beli"] > 0][
-            ["Nama_Produk", "Pemasok", "Stok_Saat_Ini", "Target_Belanja_Stok", "Saran_Beli", "Modal_Belanja_Aktual", "Status"]
-        ]
-        st.download_button(
-            "⬇️ Download Daftar Belanja (CSV)",
-            data=daftar_belanja.to_csv(index=False).encode("utf-8"),
-            file_name="daftar_belanja_mingguan.csv",
-            mime="text/csv",
-        )
+    live_sorted = sorted_merged
 
     # Visualisasi Perbandingan Stok Saat Ini vs Target Stok
-    st.markdown("#### 📊 Perbandingan Stok Saat Ini vs Target Stok Mingguan")
-    chart_stock = edited.melt(
+    st.markdown("#### Perbandingan Stok Saat Ini vs Target Stok Mingguan")
+    chart_stock = live_sorted.melt(
         id_vars=["Nama_Produk"],
         value_vars=["Stok_Saat_Ini", "Target_Belanja_Stok"],
         var_name="Kategori",
@@ -588,33 +653,13 @@ def main() -> None:
     )
 
     st.title("📦 Sistem Manajemen Demand & Stok")
-    st.markdown("**UMKM Dagangan Serba Murah** — *Dashboard Peramalan Permintaan & Pengelolaan Persediaan*")
-
-    with st.sidebar:
-        st.header("⚙️ Panel Kontrol")
-        st.markdown(
-            "**Profil UMKM:**\n"
-            "- Penjualan: Online (IG & WhatsApp)\n"
-            "- Pemasok: Grosir Lokal (*Same-Day*) & Shopee (*3–4 Hari*)"
-        )
-        st.divider()
-        if st.button("🔄 Hitung Ulang Forecast (ML)", use_container_width=True):
-            with st.spinner("Melatih ulang 4 model & memilih error terkecil..."):
-                eval_df, best_name = rerun_forecast_pipeline()
-                st.cache_data.clear()
-                st.session_state["last_eval"] = eval_df
-                st.session_state["best_model"] = best_name
-            st.success(f"Selesai! Model terbaik: **{best_name}**")
-
-        if "last_eval" in st.session_state:
-            st.caption(f"Evaluasi Model (14 Hari Uji) — Terbaik: **{st.session_state['best_model']}**")
-            st.dataframe(st.session_state["last_eval"], use_container_width=True, hide_index=True)
+    st.subheader("Dagangan Serba Murah")
 
     sales_df, forecast_df, rekom_df = load_data()
 
     tab_demand, tab_stock = st.tabs([
-        "📈 Demand Pelanggan (Forecast)",
-        "📋 Manajemen Stok & Restock",
+        "Demand Pelanggan (Forecast)",
+        "Manajemen Stok & Restock",
     ])
 
     with tab_demand:
@@ -622,6 +667,19 @@ def main() -> None:
 
     with tab_stock:
         render_stock_tab(rekom_df)
+
+    st.divider()
+    if st.button("Hitung Ulang Forecast (ML)"):
+        with st.spinner("Melatih ulang 4 model & memilih error terkecil..."):
+            eval_df, best_name = rerun_forecast_pipeline()
+            st.cache_data.clear()
+            st.session_state["last_eval"] = eval_df
+            st.session_state["best_model"] = best_name
+        st.success(f"Selesai! Model terbaik: **{best_name}**")
+
+    if "last_eval" in st.session_state:
+        st.caption(f"Evaluasi Model (14 Hari Uji) — Terbaik: **{st.session_state['best_model']}**")
+        st.dataframe(st.session_state["last_eval"], use_container_width=True, hide_index=True)
 
 
 if __name__ == "__main__":
